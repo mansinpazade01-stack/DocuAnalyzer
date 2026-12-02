@@ -1,0 +1,11 @@
+
+fastapi
+uvicorn[standard]
+python-multipart
+pymupdf
+pillow
+python-docx
+openpyxl
+pandas
+pytesseract
+requests
