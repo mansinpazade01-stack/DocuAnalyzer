@@ -3,6 +3,8 @@ import { useState } from "react";
 import { jsPDF } from "jspdf";
 import "./App.css";
 
+const API_BASE_URL = "https://docuanalyzer-nbln.onrender.com";
+
 function App() {
   const [file, setFile] = useState(null);
   const [dragging, setDragging] = useState(false);
@@ -10,17 +12,16 @@ function App() {
   const [uploadResult, setUploadResult] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
 
-  // Chat states
+  const [question, setQuestion] = useState("");
   const [chatMessages, setChatMessages] = useState([]);
-  const [chatQuestion, setChatQuestion] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState("");
 
   const supportedTypes = [
     ".pdf", ".docx", ".xlsx", ".txt",
     ".jpg", ".jpeg", ".png"
   ];
 
-  // Handle selected document
   const handleFile = (selectedFile) => {
     if (!selectedFile) return;
 
@@ -36,10 +37,9 @@ function App() {
     setUploadResult(null);
     setErrorMessage("");
     setChatMessages([]);
-    setChatQuestion("");
+    setChatError("");
   };
 
-  // Upload and analyze document
   const handleAnalyze = async () => {
     if (!file) {
       alert("Please select a document first.");
@@ -50,19 +50,15 @@ function App() {
     setUploadResult(null);
     setErrorMessage("");
     setChatMessages([]);
-    setChatQuestion("");
 
     const formData = new FormData();
     formData.append("file", file);
 
     try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/upload",
-        {
-          method: "POST",
-          body: formData,
-        }
-      );
+      const response = await fetch(`${API_BASE_URL}/upload`, {
+        method: "POST",
+        body: formData
+      });
 
       const result = await response.json();
 
@@ -73,76 +69,11 @@ function App() {
       setUploadResult(result);
 
     } catch (error) {
-      setErrorMessage(error.message);
+      setErrorMessage(
+        error.message || "Unable to connect to the server."
+      );
     } finally {
       setUploading(false);
-    }
-  };
-
-  // Ask questions about uploaded document
-  const handleSendMessage = async (e) => {
-    e.preventDefault();
-
-    const question = chatQuestion.trim();
-    const documentText = uploadResult?.extracted_text;
-
-    if (!question || !documentText || chatLoading) {
-      return;
-    }
-
-    // Display user's question
-    setChatMessages((previous) => [
-      ...previous,
-      {
-        role: "user",
-        content: question
-      }
-    ]);
-
-    setChatQuestion("");
-    setChatLoading(true);
-
-    try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/chat",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            document_text: documentText,
-            question: question
-          })
-        }
-      );
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          result.detail || "Unable to get an answer."
-        );
-      }
-
-      setChatMessages((previous) => [
-        ...previous,
-        {
-          role: "assistant",
-          content: result.answer || "No answer was returned."
-        }
-      ]);
-
-    } catch (error) {
-      setChatMessages((previous) => [
-        ...previous,
-        {
-          role: "assistant",
-          content: `Sorry, something went wrong: ${error.message}`
-        }
-      ]);
-    } finally {
-      setChatLoading(false);
     }
   };
 
@@ -173,9 +104,7 @@ function App() {
         <div className="information-list">
           {Object.entries(information).map(([key, value]) => (
             <div className="information-item" key={key}>
-              <strong>
-                {key.replace(/_/g, " ")}:
-              </strong>
+              <strong>{key.replace(/_/g, " ")}:</strong>
               <div>{renderInformation(value)}</div>
             </div>
           ))}
@@ -212,7 +141,7 @@ function App() {
     return String(data);
   };
 
-  // Generate and download the PDF report
+  // Generate and download PDF report
   const handleDownloadReport = () => {
     if (!uploadResult || !uploadResult.ai_analysis) {
       alert("Please analyze a document first.");
@@ -241,8 +170,8 @@ function App() {
       pdf.setFont("helvetica", "bold");
       pdf.setFontSize(14);
       pdf.setTextColor(41, 73, 173);
-
       pdf.text(heading, margin, y);
+
       y += 9;
 
       pdf.setDrawColor(220, 228, 245);
@@ -278,7 +207,6 @@ function App() {
 
     const analysis = uploadResult.ai_analysis;
 
-    // Report title
     pdf.setFont("helvetica", "bold");
     pdf.setFontSize(23);
     pdf.setTextColor(41, 73, 173);
@@ -293,7 +221,6 @@ function App() {
 
     y += 12;
 
-    // Document details
     addHeading("Document Details");
 
     addText(`File Name: ${uploadResult.filename}`, {
@@ -301,21 +228,13 @@ function App() {
     });
 
     addText(`Document Type: ${analysis.document_type || "Not identified"}`);
-
     addText(`File Size: ${uploadResult.file_size} bytes`);
-
     addText(`Characters Extracted: ${uploadResult.character_count}`);
-
     addText(`Report Generated: ${new Date().toLocaleString()}`);
 
-    // Summary
     addHeading("Document Summary");
+    addText(analysis.summary || "No summary available.");
 
-    addText(
-      analysis.summary || "No summary available."
-    );
-
-    // Key points
     addHeading("Key Points");
 
     const keyPoints = analysis.key_points;
@@ -330,22 +249,15 @@ function App() {
       addText(convertToText(keyPoints));
     }
 
-    // Extracted information
     addHeading("Extracted Information");
+    addText(convertToText(analysis.extracted_information));
 
-    addText(
-      convertToText(analysis.extracted_information)
-    );
-
-    // Original extracted text
     addHeading("Original Extracted Text");
-
     addText(
       uploadResult.extracted_text || "No extracted text available.",
       { fontSize: 9 }
     );
 
-    // Footer on every page
     const totalPages = pdf.internal.getNumberOfPages();
 
     for (let page = 1; page <= totalPages; page++) {
@@ -368,6 +280,58 @@ function App() {
       .replace(/[^a-z0-9-_]/gi, "_");
 
     pdf.save(`${safeFilename}_Analysis_Report.pdf`);
+  };
+
+  // Ask questions about the uploaded document
+  const handleChat = async (e) => {
+    e.preventDefault();
+
+    if (!question.trim() || !uploadResult?.extracted_text) {
+      return;
+    }
+
+    const currentQuestion = question.trim();
+
+    setChatMessages((previous) => [
+      ...previous,
+      { role: "user", text: currentQuestion }
+    ]);
+
+    setQuestion("");
+    setChatLoading(true);
+    setChatError("");
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/chat`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          document_text: uploadResult.extracted_text,
+          question: currentQuestion
+        })
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.detail || "Unable to get an answer.");
+      }
+
+      setChatMessages((previous) => [
+        ...previous,
+        {
+          role: "assistant",
+          text: result.answer || "No answer was returned."
+        }
+      ]);
+
+    } catch (error) {
+      setChatError(error.message || "Chat request failed.");
+    } finally {
+      setChatLoading(false);
+    }
   };
 
   const aiAnalysis = uploadResult?.ai_analysis;
@@ -440,9 +404,7 @@ function App() {
                 type="file"
                 accept=".pdf,.docx,.xlsx,.txt,.jpg,.jpeg,.png"
                 hidden
-                onChange={(e) =>
-                  handleFile(e.target.files[0])
-                }
+                onChange={(e) => handleFile(e.target.files[0])}
               />
             </label>
 
@@ -456,7 +418,6 @@ function App() {
                     setUploadResult(null);
                     setErrorMessage("");
                     setChatMessages([]);
-                    setChatQuestion("");
                   }}
                 >
                   Remove
@@ -480,7 +441,6 @@ function App() {
               : "Analyze Document →"}
           </button>
 
-          {/* Error Message */}
           {errorMessage && (
             <div className="upload-error">
               ⚠ {errorMessage}
@@ -495,13 +455,11 @@ function App() {
                 <h3>✓ Document analyzed successfully!</h3>
 
                 <p>
-                  <strong>File:</strong>{" "}
-                  {uploadResult.filename}
+                  <strong>File:</strong> {uploadResult.filename}
                 </p>
 
                 <p>
-                  <strong>File size:</strong>{" "}
-                  {uploadResult.file_size} bytes
+                  <strong>File size:</strong> {uploadResult.file_size} bytes
                 </p>
 
                 <p>
@@ -521,16 +479,12 @@ function App() {
 
                   <div className="analysis-item">
                     <h3>📁 Document Type</h3>
-                    <p>
-                      {renderInformation(aiAnalysis.document_type)}
-                    </p>
+                    <p>{renderInformation(aiAnalysis.document_type)}</p>
                   </div>
 
                   <div className="analysis-item">
                     <h3>📝 Document Summary</h3>
-                    <p>
-                      {renderInformation(aiAnalysis.summary)}
-                    </p>
+                    <p>{renderInformation(aiAnalysis.summary)}</p>
                   </div>
 
                   <div className="analysis-item">
@@ -540,9 +494,7 @@ function App() {
 
                   <div className="analysis-item">
                     <h3>📌 Extracted Information</h3>
-                    {renderInformation(
-                      aiAnalysis.extracted_information
-                    )}
+                    {renderInformation(aiAnalysis.extracted_information)}
                   </div>
 
                   <p className="ai-disclaimer">
@@ -554,94 +506,13 @@ function App() {
                 </div>
               )}
 
-              {/* Download PDF Button */}
+              {/* Download PDF */}
               <button
                 className="analyze-button download-button"
                 onClick={handleDownloadReport}
               >
                 ↓ Download Analysis Report (PDF)
               </button>
-
-              {/* Chat With Document */}
-              <div className="chat-card">
-
-                <div className="chat-heading">
-                  <span>💬</span>
-                  <div>
-                    <h2>Chat With Your Document</h2>
-                    <p>
-                      Ask questions and get answers from your uploaded document.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="chat-messages">
-
-                  {chatMessages.length === 0 && (
-                    <div className="chat-welcome">
-                      <span>✦</span>
-                      <p>
-                        Hello! I've analyzed your document.
-                        What would you like to know?
-                      </p>
-                      <small>
-                        Example: What is the main topic of this document?
-                      </small>
-                    </div>
-                  )}
-
-                  {chatMessages.map((message, index) => (
-                    <div
-                      key={index}
-                      className={`chat-message ${message.role}`}
-                    >
-                      <div className="chat-avatar">
-                        {message.role === "user" ? "You" : "AI"}
-                      </div>
-
-                      <div className="chat-bubble">
-                        {message.content}
-                      </div>
-                    </div>
-                  ))}
-
-                  {chatLoading && (
-                    <div className="chat-message assistant">
-                      <div className="chat-avatar">AI</div>
-                      <div className="chat-bubble typing">
-                        AI is thinking...
-                      </div>
-                    </div>
-                  )}
-
-                </div>
-
-                <form
-                  className="chat-input-area"
-                  onSubmit={handleSendMessage}
-                >
-                  <input
-                    type="text"
-                    value={chatQuestion}
-                    onChange={(e) => setChatQuestion(e.target.value)}
-                    placeholder="Ask anything about your document..."
-                    disabled={chatLoading}
-                  />
-
-                  <button
-                    type="submit"
-                    disabled={!chatQuestion.trim() || chatLoading}
-                  >
-                    {chatLoading ? "Thinking..." : "Send ➤"}
-                  </button>
-                </form>
-
-                <p className="chat-disclaimer">
-                  AI-generated answers may contain errors.
-                  Verify important details with your original document.
-                </p>
-
-              </div>
 
               {/* Original Extracted Text */}
               <div className="extracted-text-card">
@@ -668,6 +539,108 @@ function App() {
                 >
                   {uploadResult.extracted_text}
                 </pre>
+              </div>
+
+              {/* Ask Your Document */}
+              <div className="extracted-text-card">
+                <h2>💬 Ask Your Document</h2>
+
+                <p>
+                  Ask questions and get answers based on your uploaded document.
+                </p>
+
+                <div
+                  style={{
+                    background: "#f7f9fc",
+                    padding: "16px",
+                    borderRadius: "10px",
+                    minHeight: "120px",
+                    maxHeight: "350px",
+                    overflowY: "auto",
+                    marginBottom: "16px"
+                  }}
+                >
+                  {chatMessages.length === 0 && (
+                    <p style={{ color: "#64748b" }}>
+                      Your conversation will appear here.
+                    </p>
+                  )}
+
+                  {chatMessages.map((message, index) => (
+                    <div
+                      key={index}
+                      style={{
+                        marginBottom: "14px",
+                        textAlign:
+                          message.role === "user" ? "right" : "left"
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: "inline-block",
+                          padding: "12px 16px",
+                          borderRadius: "12px",
+                          maxWidth: "85%",
+                          background:
+                            message.role === "user" ? "#e0eaff" : "#ffffff",
+                          color: "#334155",
+                          textAlign: "left",
+                          overflowWrap: "anywhere"
+                        }}
+                      >
+                        <strong>
+                          {message.role === "user" ? "You: " : "AI: "}
+                        </strong>
+                        {message.text}
+                      </span>
+                    </div>
+                  ))}
+
+                  {chatLoading && (
+                    <p style={{ color: "#64748b" }}>
+                      AI is preparing your answer...
+                    </p>
+                  )}
+                </div>
+
+                {chatError && (
+                  <div className="upload-error">
+                    ⚠ {chatError}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleChat}
+                  style={{
+                    display: "flex",
+                    gap: "10px",
+                    flexWrap: "wrap"
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={question}
+                    onChange={(e) => setQuestion(e.target.value)}
+                    placeholder="Ask something about your document..."
+                    disabled={chatLoading}
+                    style={{
+                      flex: "1",
+                      minWidth: "180px",
+                      padding: "14px",
+                      border: "1px solid #dbe3ef",
+                      borderRadius: "9px",
+                      fontSize: "14px"
+                    }}
+                  />
+
+                  <button
+                    type="submit"
+                    className="analyze-button"
+                    disabled={!question.trim() || chatLoading}
+                  >
+                    {chatLoading ? "Please wait..." : "Ask AI →"}
+                  </button>
+                </form>
               </div>
 
             </section>
